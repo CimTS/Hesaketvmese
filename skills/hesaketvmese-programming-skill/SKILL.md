@@ -15,6 +15,7 @@ Use the project's instructions and tools. Spend effort proportional to actual ri
 ## 1. Define the contract before touching implementation
 
 - Inspect relevant instructions, code, tests, interfaces, and working-tree state. Preserve unrelated work.
+- For a review-only request, assess the supplied change and report findings. Leave the patch untouched. Respect limits on execution and distinguish proposed tests from checks you actually ran.
 - Identify observable expected behavior, forbidden behavior, invariants, acceptance criteria, and authorized file scope.
 - Derive expected values from the specification, an independent oracle, or an established contract, not the current implementation.
 - Resolve consequential ambiguity; split oversized work rather than silently expanding scope. Establish the baseline when feasible; distinguish pre-existing failures.
@@ -87,12 +88,14 @@ Confirm scope; preserve user work; include no mutation artifacts, test bypasses,
 
 Run the project's required test, lint, type, build, and integration commands. Run the full configured gate, not just the changed test file, before declaring it passed. Run the full suite when available and practical; if required checks cannot run, report the blocker rather than substitute a narrower run.
 
-Keep implementation, test oracle, and independent verification separate. When Mark III Gate or another independent reviewer is configured, use the documented invocation and retain its actual receipt; never edit, evade, spoof, or self-approve the gate. Do not infer that Mark passed simply because the local suite is green.
+Keep implementation, test oracle, and independent verification separate. When an independent reviewer is configured, use the documented invocation within the authorized scope and retain its actual receipt. Never edit, evade, spoof, or self-approve the gate.
+
+Match the receipt to the exact base and candidate reviewed. For Mark III Gate, claim approval only when the required run exits 0 with `VERDICT: REAL` for that pair. If either revision changes, rerun the required checks or flag the earlier result as stale. A green local suite cannot establish independent approval.
 
 Compare performance claims on matched workloads and report observed measurements with units and conditions. Do not merge or deploy without authorization.
 
 Report a concise evidence receipt:
-- **Contract / scope:** What must hold, what must fail, and files changed.
+- **Contract / scope:** What must hold, what must fail, files changed, and the base and candidate identifiers. Identify uncommitted changes separately from the commit.
 - **Red:** Exact command, observed intended assertion failure or labeled exception.
 - **Green:** Same command, actual result.
 - **Challenge:** Isolated witnesses, mutant classifications/results when run, remaining risks.
