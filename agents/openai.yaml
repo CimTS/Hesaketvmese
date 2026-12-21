@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hesaketvmesē Programming Skill"
+  short_description: "Adversarial TDD. Code like Mark is watching."
+  default_prompt: "Use $hesaketvmese-programming-skill to implement my change, try to break it, and provide reproducible verification evidence."
