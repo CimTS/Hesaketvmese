@@ -12,8 +12,10 @@ The workflow emphasizes isolated witnesses, exact boundaries, state preservation
 
 ## Agent skill
 
-- [SKILL.md](SKILL.md) — the canonical skill instructions.
-- [agents/openai.yaml](agents/openai.yaml) — optional agent-facing interface metadata.
+- [SKILL.md](skills/hesaketvmese-programming-skill/SKILL.md) — the canonical skill instructions.
+- [agents/openai.yaml](skills/hesaketvmese-programming-skill/agents/openai.yaml) — optional agent-facing interface metadata.
+
+The directory name `hesaketvmese-programming-skill` matches the `name` in `SKILL.md`. The Agent Skills specification requires that match. Keep `SKILL.md` in that directory; a copy at the repository root would hide it from the Skills CLI.
 
 ## Installation
 
@@ -21,7 +23,7 @@ Hesaketvmesē uses the open [Agent Skills](https://agentskills.io/) format. It i
 
 ### Option 1 — Multi-agent installer
 
-With Node.js and npm installed, run the [Skills CLI](https://github.com/vercel-labs/skills) from your project's root:
+With Node.js 22.20.0 or newer and npm installed, run the [Skills CLI](https://github.com/vercel-labs/skills) from your project's root:
 
 ```sh
 npx skills add CimTS/Hesaketvmese --skill hesaketvmese-programming-skill
@@ -39,25 +41,21 @@ Use `npx skills list` (or `npx skills list -g` for a global installation) to ins
 
 ### Option 2 — Manual installation (no package manager required)
 
-Download [SKILL.md](https://github.com/CimTS/Hesaketvmese/blob/main/SKILL.md) using GitHub's **Raw** or download option. Save it in a folder named `hesaketvmese-programming-skill` inside your agent's skill directory.
+Download [SKILL.md](https://github.com/CimTS/Hesaketvmese/blob/main/skills/hesaketvmese-programming-skill/SKILL.md) using GitHub's **Raw** or download option. Save it in a folder named `hesaketvmese-programming-skill` inside your agent's skill directory.
 
 | Agent | Project skills directory | Personal skills directory |
 | --- | --- | --- |
 | Claude Code | `.claude/skills/` | `~/.claude/skills/` |
-| Codex | `.agents/skills/` | `~/.agents/skills/` |
-| Gemini CLI | `.gemini/skills/` | `~/.gemini/skills/` |
-| Cursor / Grok Build | `.cursor/skills/` | `~/.cursor/skills/` |
-| GitHub Copilot | `.github/skills/` | `~/.copilot/skills/` |
-| OpenCode | `.opencode/skills/` | `~/.config/opencode/skills/` |
+| Codex, Cursor, Gemini CLI, GitHub Copilot, Grok Build, OpenCode | `.agents/skills/` | `~/.agents/skills/` |
 | Other compatible agents | Consult your agent's skills documentation | Consult your agent's skills documentation |
 
-Many clients also recognize the shared `.agents/skills/` project directory. Use the paths supported by your specific client and version.
+These are the directories the current Skills CLI writes. Older clients may still read a legacy location: Codex `.codex/skills/` and `~/.codex/skills/`, Gemini CLI `~/.gemini/skills/`, Cursor `~/.cursor/skills/`, Grok Build `.grok/skills/` and `~/.grok/skills/`, GitHub Copilot `.github/skills/` and `~/.copilot/skills/`, OpenCode `.opencode/skills/` and `~/.config/opencode/skills/`. Prefer the table unless your client version documents a different path.
 
 For example, using a shell on Linux, macOS, or Windows with Git Bash, from a project that supports the shared directory:
 
 ```sh
 mkdir -p .agents/skills/hesaketvmese-programming-skill
-curl -fL https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/SKILL.md \
+curl -fL https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/skills/hesaketvmese-programming-skill/SKILL.md \
   -o .agents/skills/hesaketvmese-programming-skill/SKILL.md
 ```
 
@@ -66,14 +64,14 @@ On Windows using PowerShell:
 ```powershell
 $skillDir = ".agents/skills/hesaketvmese-programming-skill"
 New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/SKILL.md" -OutFile "$skillDir/SKILL.md"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/skills/hesaketvmese-programming-skill/SKILL.md" -OutFile "$skillDir/SKILL.md"
 ```
 
-Substitute the appropriate directory from the table if your agent uses a different location. The optional `agents/openai.yaml` metadata is not required for the skill's portable instructions.
+Substitute the appropriate directory from the table if your agent uses a different location. The optional [agents/openai.yaml](skills/hesaketvmese-programming-skill/agents/openai.yaml) metadata is not required for the skill's portable instructions.
 
 ### Option 3 — Any other agent, chat assistant, or local model
 
-Native skill support is not a prerequisite. Download or copy the contents of [SKILL.md](SKILL.md), then:
+Native skill support is not a prerequisite. Download or copy the contents of [SKILL.md](skills/hesaketvmese-programming-skill/SKILL.md), then:
 
 - For a hosted assistant with custom skill imports, import the skill using its supported UI and package format.
 - For an assistant or IDE with project instructions, add the skill to the project context or have the assistant read the local file before coding.
@@ -91,3 +89,12 @@ After installation, confirm that your agent discovers the skill using its skills
 Use it before implementing and again before handoff. In clients with explicit invocation, use the host's syntax (for example, `/hesaketvmese-programming-skill` in Claude Code or `$hesaketvmese-programming-skill` in Codex).
 
 Use it alongside the repository's tests and independent gate. For independent patch verification, install [Mark III Gate](https://github.com/CimTS/Mark-III-Gate) separately and follow its instructions.
+
+## Checks
+
+From a checkout, with Python 3.9 or newer and no third-party packages:
+
+```sh
+python3 scripts/validate_repo.py
+python3 -m unittest discover -s tests -q
+```
