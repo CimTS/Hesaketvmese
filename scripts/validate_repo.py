@@ -36,7 +36,7 @@ SKIP_WALK_DIRS = {".git", "__pycache__", ".venv", "node_modules", ".pytest_cache
 COPYRIGHT_PLACEHOLDER = "Copyright [yyyy] [name of copyright owner]"
 COPYRIGHT_FILLED = re.compile(r"(?m)^[ \t]*Copyright[ \t]+(?:19|20)\d{2}[ \t]+\S+")
 MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
-ACTION_USE = re.compile(r"uses:\s*(\S+)")
+ACTION_USE = re.compile(r"(?m)^[ \t]*(?:-[ \t]+)?uses:[ \t]*(\S+)")
 # owner/name@<40 lowercase hex>. Mutable tags, branches, and short SHAs do not match.
 PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\Z")
 
@@ -130,14 +130,25 @@ def read_bounded(path: Path, root: Path, limit: int = MAX_BYTES) -> str:
         raise RepoCheckError(f"file is not UTF-8: {file_path}") from exc
 
 
+def _field_value(raw: str) -> str:
+    """Read the repository's single-line fields, keeping hashes inside quotes."""
+    value = raw.strip()
+    if value.startswith(("'", '"')):
+        quoted = re.fullmatch(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?""", value)
+        if not quoted:
+            raise RepoCheckError("invalid quoted field")
+        return quoted[1][1:-1]
+    return re.split(r"(?:^|\s)#", value, maxsplit=1)[0].rstrip()
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    if not text.startswith("---"):
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip() != "---":
         raise RepoCheckError("SKILL.md must start with YAML frontmatter (---)")
-    parts = text.split("---", 2)
-    if len(parts) < 3:
-        raise RepoCheckError("SKILL.md frontmatter is not closed with ---")
     metadata: dict[str, str] = {}
-    for line_number, line in enumerate(parts[1].splitlines(), start=2):
+    for line_number, line in enumerate(lines[1:], start=2):
+        if line.rstrip() == "---":
+            return metadata, "".join(lines[line_number:]).strip()
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if line[0] in {" ", "\t"}:
@@ -152,11 +163,8 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
             raise RepoCheckError(f"SKILL.md frontmatter key is invalid: {key}")
         if key in metadata:
             raise RepoCheckError(f"SKILL.md frontmatter repeats key: {key}")
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-            value = value[1:-1]
-        metadata[key] = value
-    return metadata, parts[2].strip()
+        metadata[key] = _field_value(value)
+    raise RepoCheckError("SKILL.md frontmatter is not closed with ---")
 
 
 def validate_skill_metadata(metadata: dict[str, str], skill_dir: Path) -> list[str]:
@@ -230,12 +238,14 @@ def validate_skill_directory(skill_dir: Path) -> list[str]:
     if interface.exists():
         try:
             interface_text = read_bounded(Path("agents/openai.yaml"), skill_dir)
+            prompts = re.findall(r"(?m)^[ \t]+default_prompt:(.*)$", interface_text)
+            prompt = _field_value(prompts[0]) if len(prompts) == 1 else ""
         except RepoCheckError as exc:
             errors.append(str(exc))
         else:
             name = metadata.get("name", "")
-            if name and f"${name}" not in interface_text:
-                errors.append("agents/openai.yaml must reference $<skill name>")
+            if name and not re.search(rf"\${re.escape(name)}(?![\w-])", prompt):
+                errors.append("agents/openai.yaml default_prompt must reference $<skill name>")
     return errors
 
 
@@ -315,16 +325,16 @@ def validate_workflow_text(text: str) -> list[str]:
     for use in uses:
         if not PINNED_ACTION.fullmatch(use):
             errors.append(f"action is not pinned to a full commit SHA: {use}")
-    lines = text.splitlines()
+    # A later step's settings cannot establish how this checkout ran.
     saw_checkout = False
-    for index, line in enumerate(lines):
-        if "uses:" not in line or "actions/checkout@" not in line:
+    for step in re.split(r"(?m)^[ \t]*-[ \t]+", text):
+        if not any(use.startswith("actions/checkout@") for use in ACTION_USE.findall(step)):
             continue
         saw_checkout = True
-        window = "\n".join(lines[index : index + 8])
-        if not re.search(r"persist-credentials:\s*false\b", window):
+        settings = re.findall(r"(?m)^[ \t]+persist-credentials:[ \t]*(\S+)", step)
+        if settings != ["false"]:
             errors.append("actions/checkout must set persist-credentials: false")
-        if re.search(r"persist-credentials:\s*true\b", window):
+        if "true" in settings:
             errors.append("actions/checkout must not persist credentials")
     if not saw_checkout:
         errors.append("workflow must check out the repository with actions/checkout")
@@ -398,13 +408,13 @@ def validate_repo(root: Path) -> list[str]:
     skill_dir = root / EXPECTED_SKILL_DIR
     skill_name = EXPECTED_SKILL_DIR.name
     skill_rel = (EXPECTED_SKILL_DIR / "SKILL.md").as_posix()
-    if skill_dir.is_dir():
+    # Check the full path before treating the skill directory as a read root.
+    try:
+        contained_file(root, skill_dir / "SKILL.md")
+    except RepoCheckError as exc:
+        errors.append(str(exc))
+    else:
         errors.extend(validate_skill_directory(skill_dir))
-        try:
-            metadata, _body = parse_frontmatter(read_bounded(skill_dir / "SKILL.md", root))
-            skill_name = metadata.get("name", skill_name)
-        except RepoCheckError as exc:
-            errors.append(str(exc))
     try:
         errors.extend(validate_license_text(read_bounded(root / "LICENSE", root)))
     except RepoCheckError as exc:
