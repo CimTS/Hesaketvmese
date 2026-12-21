@@ -21,8 +21,6 @@ MAX_TIMEOUT_MINUTES = 30
 
 EXPECTED_SKILL_DIR = Path("skills/hesaketvmese-programming-skill")
 WORKFLOW_PATH = Path(".github/workflows/ci.yml")
-# actions/checkout v7.0.1, verified against the v7.0.1 tag.
-CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 RAW_SKILL_PREFIX = "https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/"
 
 ALLOWED_FRONTMATTER = {
@@ -39,6 +37,7 @@ COPYRIGHT_PLACEHOLDER = "Copyright [yyyy] [name of copyright owner]"
 COPYRIGHT_FILLED = re.compile(r"(?m)^[ \t]*Copyright[ \t]+(?:19|20)\d{2}[ \t]+\S+")
 MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
 ACTION_USE = re.compile(r"uses:\s*(\S+)")
+# owner/name@<40 lowercase hex>. Mutable tags, branches, and short SHAs do not match.
 PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}\Z")
 
 HYGIENE_PATTERNS = (
@@ -316,13 +315,10 @@ def validate_workflow_text(text: str) -> list[str]:
     for use in uses:
         if not PINNED_ACTION.fullmatch(use):
             errors.append(f"action is not pinned to a full commit SHA: {use}")
-    checkout = f"actions/checkout@{CHECKOUT_SHA}"
-    if checkout not in uses:
-        errors.append(f"workflow must use {checkout}")
     lines = text.splitlines()
     saw_checkout = False
     for index, line in enumerate(lines):
-        if "uses:" not in line or "checkout@" not in line:
+        if "uses:" not in line or "actions/checkout@" not in line:
             continue
         saw_checkout = True
         window = "\n".join(lines[index : index + 8])

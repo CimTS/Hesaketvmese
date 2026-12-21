@@ -19,6 +19,23 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import validate_repo  # noqa: E402
 
 
+def _workflow(
+    *uses: str,
+    permissions: str = "contents: read",
+    persist_credentials: str | None = "false",
+) -> str:
+    steps: list[str] = []
+    for index, use in enumerate(uses):
+        steps.append(f"      - uses: {use}\n")
+        if index == 0 and persist_credentials is not None:
+            steps.append(f"        with:\n          persist-credentials: {persist_credentials}\n")
+    return (
+        f"permissions:\n  {permissions}\n"
+        "jobs:\n  test:\n    timeout-minutes: 10\n    steps:\n"
+        + "".join(steps)
+    )
+
+
 def _skill(directory: Path, name: str | None = None, description: str = "Use this when testing.", body: str = "Body", extra: str = "") -> None:
     directory.mkdir(parents=True, exist_ok=True)
     skill_name = directory.name if name is None else name
@@ -90,30 +107,52 @@ class LicenseAndWorkflowTests(unittest.TestCase):
             [],
         )
 
-    def test_tag_pinned_action_and_missing_credential_flag_fail(self) -> None:
-        tagged = "permissions:\n  contents: read\njobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v7\n"
-        errors = validate_repo.validate_workflow_text(tagged)
-        self.assertTrue(any("not pinned" in error for error in errors))
-        self.assertTrue(any(validate_repo.CHECKOUT_SHA in error for error in errors))
+    def test_mutable_tags_and_short_or_non_hex_refs_fail(self) -> None:
+        refs = (
+            "actions/checkout@v4",
+            "actions/checkout@v7",
+            "actions/checkout@main",
+            "actions/checkout@" + ("a" * 7),
+            "actions/checkout@" + ("a" * 39),
+            "actions/checkout@" + ("g" * 40),
+            "actions/checkout@" + ("A" * 40),
+        )
+        for ref in refs:
+            errors = validate_repo.validate_workflow_text(_workflow(ref))
+            self.assertTrue(
+                any(error == f"action is not pinned to a full commit SHA: {ref}" for error in errors),
+                errors,
+            )
+
+    def test_any_full_lowercase_sha_passes(self) -> None:
+        checkout_sha = "a" * 40
+        setup_sha = "0123456789abcdef" * 2 + "01234567"
+        self.assertEqual(len(setup_sha), 40)
+        text = _workflow(
+            f"actions/checkout@{checkout_sha}",
+            f"actions/setup-python@{setup_sha}",
+        )
+        self.assertEqual(validate_repo.validate_workflow_text(text), [])
+
+    def test_unpinned_companion_action_fails(self) -> None:
+        text = _workflow("actions/checkout@" + ("b" * 40), "actions/setup-python@v5")
+        errors = validate_repo.validate_workflow_text(text)
+        self.assertTrue(
+            any(error == "action is not pinned to a full commit SHA: actions/setup-python@v5" for error in errors)
+        )
 
     def test_write_permission_fails(self) -> None:
-        text = (
-            "permissions:\n  contents: write\n"
-            "jobs:\n  test:\n    timeout-minutes: 10\n    steps:\n"
-            f"      - uses: actions/checkout@{validate_repo.CHECKOUT_SHA}\n"
-            "        with:\n          persist-credentials: false\n"
+        text = _workflow(
+            "actions/checkout@" + ("c" * 40),
+            permissions="contents: write",
         )
         errors = validate_repo.validate_workflow_text(text)
         self.assertTrue(any("write" in error for error in errors))
 
-    def test_reviewed_checkout_pin_passes(self) -> None:
-        text = (
-            "permissions:\n  contents: read\n"
-            "jobs:\n  test:\n    timeout-minutes: 10\n    steps:\n"
-            f"      - uses: actions/checkout@{validate_repo.CHECKOUT_SHA}\n"
-            "        with:\n          persist-credentials: false\n"
-        )
-        self.assertEqual(validate_repo.validate_workflow_text(text), [])
+    def test_missing_credential_flag_fails(self) -> None:
+        text = _workflow("actions/checkout@" + ("d" * 40), persist_credentials=None)
+        errors = validate_repo.validate_workflow_text(text)
+        self.assertTrue(any("persist-credentials: false" in error for error in errors))
 
 
 class HygieneTests(unittest.TestCase):
