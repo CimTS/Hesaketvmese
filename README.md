@@ -51,20 +51,41 @@ Download [SKILL.md](https://github.com/CimTS/Hesaketvmese/blob/main/skills/hesak
 
 These are the directories the current Skills CLI writes. Older clients may still read a legacy location: Codex `.codex/skills/` and `~/.codex/skills/`, Gemini CLI `~/.gemini/skills/`, Cursor `~/.cursor/skills/`, Grok Build `.grok/skills/` and `~/.grok/skills/`, GitHub Copilot `.github/skills/` and `~/.copilot/skills/`, OpenCode `.opencode/skills/` and `~/.config/opencode/skills/`. Prefer the table unless your client version documents a different path.
 
-For example, using a shell on Linux, macOS, or Windows with Git Bash, from a project that supports the shared directory:
+The examples below install into a **new** project skill folder. They stop if that folder already exists, including when it links to a shared installation. For updates, use the original installer or review the new file alongside your local copy before replacing it.
+
+Run this from the project root on Linux, macOS, or Windows with Git Bash.
 
 ```sh
-mkdir -p .agents/skills/hesaketvmese-programming-skill
-curl -fL https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/skills/hesaketvmese-programming-skill/SKILL.md \
-  -o .agents/skills/hesaketvmese-programming-skill/SKILL.md
+(
+  skills=.agents/skills
+  dir="$skills/hesaketvmese-programming-skill"
+  mkdir -p "$skills" && mkdir "$dir" || exit 1
+  trap 'rm -f "$dir/download" && rmdir "$dir"' EXIT
+  curl -qfsSL --max-time 60 https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/skills/hesaketvmese-programming-skill/SKILL.md \
+    -o "$dir/download" &&
+    test -s "$dir/download" &&
+    mv "$dir/download" "$dir/SKILL.md" &&
+    trap - EXIT
+)
 ```
 
-On Windows using PowerShell:
+Or use PowerShell from the project root.
 
 ```powershell
-$skillDir = ".agents/skills/hesaketvmese-programming-skill"
-New-Item -ItemType Directory -Force -Path $skillDir | Out-Null
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/skills/hesaketvmese-programming-skill/SKILL.md" -OutFile "$skillDir/SKILL.md"
+& {
+    $ErrorActionPreference = "Stop"
+    $dir = New-Item -ItemType Directory -Path ".agents/skills/hesaketvmese-programming-skill"
+    $download = Join-Path $dir.FullName "download"
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -OutFile $download -Uri "https://raw.githubusercontent.com/CimTS/Hesaketvmese/main/skills/hesaketvmese-programming-skill/SKILL.md"
+        if ((Get-Item -LiteralPath $download).Length -eq 0) { throw "Empty skill download" }
+        Move-Item -LiteralPath $download -Destination (Join-Path $dir.FullName "SKILL.md")
+    } catch {
+        if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download }
+        $dir.Delete()
+        throw
+    }
+}
 ```
 
 Substitute the appropriate directory from the table if your agent uses a different location. The optional [agents/openai.yaml](skills/hesaketvmese-programming-skill/agents/openai.yaml) metadata is not required for the skill's portable instructions.
@@ -98,3 +119,5 @@ From a checkout, with Python 3.9 or newer and no third-party packages:
 python3 scripts/validate_repo.py
 python3 -m unittest discover -s tests -q
 ```
+
+To exercise the manual installation examples on Linux, run `python3 scripts/check_install.py -v` with `sh`, `curl` and PowerShell 7 (`pwsh`) available. On Windows, run `python scripts/check_install.py -v ManualInstall.test_powershell`. These checks execute the README commands in temporary projects with a loopback HTTP server, so run them only from a trusted checkout.

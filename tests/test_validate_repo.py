@@ -16,7 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-import validate_repo  # noqa: E402
+import validate_repo
 
 
 def _workflow(
@@ -46,6 +46,60 @@ def _skill(directory: Path, name: str | None = None, description: str = "Use thi
 
 
 class SkillMetadataTests(unittest.TestCase):
+    def test_frontmatter_fences_are_complete_lines(self) -> None:
+        text = "---\r\nname: example\r\ndescription: before---after\r\n---\r\nBody\r\n---\r\nEnd"
+        meta, body = validate_repo.parse_frontmatter(text)
+        self.assertEqual(meta, {"name": "example", "description": "before---after"})
+        self.assertEqual(body.splitlines(), ["Body", "---", "End"])
+        for broken in ("---name: example\n---\nBody", "---\nname: example\n---oops\nBody"):
+            with self.subTest(broken=broken), self.assertRaises(validate_repo.RepoCheckError):
+                validate_repo.parse_frontmatter(broken)
+
+    def test_inline_dashes_do_not_hide_invalid_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "example"
+            _skill(skill, description="before---after", extra="name: duplicate\n")
+            errors = validate_repo.validate_skill_directory(skill)
+            self.assertTrue(any("repeats key" in error for error in errors), errors)
+
+    def test_description_comment_is_not_a_value(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "example"
+            _skill(skill, description="# fill this in")
+            errors = validate_repo.validate_skill_directory(skill)
+            self.assertTrue(any("non-empty" in error for error in errors), errors)
+            _skill(skill, description='"# Heading"')
+            self.assertEqual(validate_repo.validate_skill_directory(skill), [])
+
+    def test_single_line_values_preserve_quotes_and_exclude_comments(self) -> None:
+        text = "---\nname: example # note\ndescription: 'A # topic' # note\n---\nBody"
+        fields, _ = validate_repo.parse_frontmatter(text)
+        self.assertEqual(fields, {"name": "example", "description": "A # topic"})
+        with self.assertRaises(validate_repo.RepoCheckError):
+            validate_repo.parse_frontmatter('---\ndescription: "unfinished\n---\nBody')
+
+    def test_invocation_is_an_exact_name_in_the_default_prompt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill = Path(tmp) / "example"
+            _skill(skill)
+            interface = skill / "agents" / "openai.yaml"
+            interface.parent.mkdir()
+            for value in (
+                'default_prompt: "Use $example-extra"',
+                'default_prompt: "Use $examples"',
+                'default_prompt: "Use another" # $example',
+                'display_name: "$example"',
+                '# default_prompt: "Use $example"',
+                'default_prompt: "Use another"\n  default_prompt: "Use $example"',
+                'default_prompt: "Use $example"\n  default_prompt: "Use another"',
+            ):
+                with self.subTest(value=value):
+                    interface.write_text(f"interface:\n  {value}\n", encoding="utf-8")
+                    errors = validate_repo.validate_skill_directory(skill)
+                    self.assertTrue(any("must reference" in error for error in errors), errors)
+            interface.write_text('interface:\n  default_prompt: "Use $example."\n', encoding="utf-8")
+            self.assertEqual(validate_repo.validate_skill_directory(skill), [])
+
     def test_matching_directory_is_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             skill_dir = Path(tmp) / "hesaketvmese-programming-skill"
@@ -154,8 +208,35 @@ class LicenseAndWorkflowTests(unittest.TestCase):
         errors = validate_repo.validate_workflow_text(text)
         self.assertTrue(any("persist-credentials: false" in error for error in errors))
 
+    def test_each_checkout_has_its_own_credential_setting(self) -> None:
+        checkout = "actions/checkout@" + "a" * 40
+        safe = "        with:\n          persist-credentials: false\n"
+        second = f"      - uses: {checkout}\n{safe}"
+        first = _workflow(checkout, persist_credentials=None)
+        for misplaced in (second, "        # persist-credentials: false\n"):
+            with self.subTest(misplaced=misplaced):
+                errors = validate_repo.validate_workflow_text(first + misplaced)
+                self.assertTrue(any("persist-credentials: false" in e for e in errors), errors)
+        self.assertEqual(validate_repo.validate_workflow_text(first + safe + second), [])
+
+    def test_commented_checkout_cannot_replace_a_real_step(self) -> None:
+        text = _workflow("actions/checkout@" + "a" * 40)
+        errors = validate_repo.validate_workflow_text(text.replace("- uses:", "# - uses:"))
+        self.assertTrue(any("must check out" in e for e in errors), errors)
+
 
 class HygieneTests(unittest.TestCase):
+    def test_linked_skills_parent_is_rejected_before_parsing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            external = Path(tmp) / "other"
+            _skill(external / validate_repo.EXPECTED_SKILL_DIR.name, extra="outside: marker\n")
+            (root / "skills").symlink_to(external, target_is_directory=True)
+            errors = validate_repo.validate_repo(root)
+            self.assertTrue(any("symlink" in error for error in errors), errors)
+            self.assertFalse(any("outside" in error for error in errors), errors)
+
     def test_secret_lan_and_home_path_are_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
