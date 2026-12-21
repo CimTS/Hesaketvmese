@@ -1,0 +1,220 @@
+"""Regression tests for repository validation.
+
+Negative cases build their evidence in temporary directories. Patterns that
+the hygiene scanner looks for are assembled at runtime so this file itself
+stays clean.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import validate_repo  # noqa: E402
+
+
+def _skill(directory: Path, name: str | None = None, description: str = "Use this when testing.", body: str = "Body", extra: str = "") -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    skill_name = directory.name if name is None else name
+    text = (
+        f"---\nname: {skill_name}\ndescription: {description}\n{extra}---\n\n{body}\n"
+    )
+    (directory / "SKILL.md").write_text(text, encoding="utf-8")
+
+
+class SkillMetadataTests(unittest.TestCase):
+    def test_matching_directory_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "hesaketvmese-programming-skill"
+            _skill(skill_dir, extra="license: Apache-2.0\n")
+            self.assertEqual(validate_repo.validate_skill_directory(skill_dir), [])
+
+    def test_directory_name_must_match_skill_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "Hesaketvmese"
+            _skill(skill_dir, name="hesaketvmese-programming-skill")
+            errors = validate_repo.validate_skill_directory(skill_dir)
+            self.assertTrue(any("must match skill name" in error for error in errors))
+
+    def test_description_limit_is_enforced_on_the_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "bounded-skill"
+            _skill(skill_dir, description="Use " + ("x" * 1020))
+            self.assertEqual(validate_repo.validate_skill_directory(skill_dir), [])
+            _skill(skill_dir, description="Use " + ("x" * 1021))
+            errors = validate_repo.validate_skill_directory(skill_dir)
+            self.assertTrue(any("description exceeds" in error for error in errors))
+
+    def test_consecutive_hyphens_uppercase_and_unknown_fields_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "bad--name"
+            _skill(skill_dir, extra="author: someone\n")
+            errors = validate_repo.validate_skill_directory(skill_dir)
+            self.assertTrue(any("consecutive hyphens" in error for error in errors))
+            self.assertTrue(any("unexpected frontmatter" in error for error in errors))
+
+            upper = Path(tmp) / "Bad-Name"
+            _skill(upper)
+            errors = validate_repo.validate_skill_directory(upper)
+            self.assertTrue(any("lowercase" in error for error in errors))
+
+    def test_empty_body_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "empty-body"
+            _skill(skill_dir, body="   ")
+            errors = validate_repo.validate_skill_directory(skill_dir)
+            self.assertTrue(any("body is empty" in error for error in errors))
+
+    def test_root_skill_file_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "SKILL.md").write_text("placeholder\n", encoding="utf-8")
+            nested = root / validate_repo.EXPECTED_SKILL_DIR
+            _skill(nested)
+            errors = validate_repo.validate_layout(root)
+            self.assertTrue(any("root SKILL.md" in error for error in errors))
+
+
+class LicenseAndWorkflowTests(unittest.TestCase):
+    def test_unfilled_copyright_fails_and_filled_notice_passes(self) -> None:
+        placeholder = "Copyright " + "[yyyy] [name of copyright owner]"
+        self.assertTrue(validate_repo.validate_license_text(placeholder))
+        self.assertEqual(
+            validate_repo.validate_license_text("   Copyright 2026 CimTS\n"),
+            [],
+        )
+
+    def test_tag_pinned_action_and_missing_credential_flag_fail(self) -> None:
+        tagged = "permissions:\n  contents: read\njobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v7\n"
+        errors = validate_repo.validate_workflow_text(tagged)
+        self.assertTrue(any("not pinned" in error for error in errors))
+        self.assertTrue(any(validate_repo.CHECKOUT_SHA in error for error in errors))
+
+    def test_write_permission_fails(self) -> None:
+        text = (
+            "permissions:\n  contents: write\n"
+            "jobs:\n  test:\n    timeout-minutes: 10\n    steps:\n"
+            f"      - uses: actions/checkout@{validate_repo.CHECKOUT_SHA}\n"
+            "        with:\n          persist-credentials: false\n"
+        )
+        errors = validate_repo.validate_workflow_text(text)
+        self.assertTrue(any("write" in error for error in errors))
+
+    def test_reviewed_checkout_pin_passes(self) -> None:
+        text = (
+            "permissions:\n  contents: read\n"
+            "jobs:\n  test:\n    timeout-minutes: 10\n    steps:\n"
+            f"      - uses: actions/checkout@{validate_repo.CHECKOUT_SHA}\n"
+            "        with:\n          persist-credentials: false\n"
+        )
+        self.assertEqual(validate_repo.validate_workflow_text(text), [])
+
+
+class HygieneTests(unittest.TestCase):
+    def test_secret_lan_and_home_path_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            secret = "AKIA" + "IOSFODNN7EXAMPLE"
+            home = "/home/" + "someone"
+            lan = "192.168." + "1.20"
+            (root / "notes.txt").write_text(
+                f"key {secret}\npath {home}\naddr {lan}\n",
+                encoding="utf-8",
+            )
+            errors = validate_repo.scan_hygiene(root)
+            self.assertTrue(any("AWS access key id" in error for error in errors))
+            self.assertTrue(any("personal home path" in error for error in errors))
+            self.assertTrue(any("private LAN address" in error for error in errors))
+
+    def test_symlink_is_not_followed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outer = Path(tmp)
+            secret = outer / "secret.txt"
+            secret.write_text("AKIA" + "IOSFODNN7EXAMPLE\n", encoding="utf-8")
+            root = outer / "repo"
+            root.mkdir()
+            (root / "ok.txt").write_text("plain\n", encoding="utf-8")
+            (root / "leak.txt").symlink_to(secret)
+            errors = validate_repo.scan_hygiene(root)
+            self.assertTrue(any("symlink" in error for error in errors))
+            self.assertFalse(any("AWS" in error for error in errors))
+
+    def test_escape_path_is_rejected_without_reading_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(validate_repo.RepoCheckError) as caught:
+                validate_repo.read_bounded(Path("/etc/passwd"), root)
+            self.assertNotIn("root:", str(caught.exception))
+
+    def test_oversized_read_stops_at_the_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "big.txt"
+            target.write_bytes(b"a" * 32)
+            with self.assertRaises(validate_repo.RepoCheckError):
+                validate_repo.read_bounded(target, root, limit=16)
+            self.assertEqual(validate_repo.read_bounded(target, root, limit=32), "a" * 32)
+
+    def test_unusual_filename_is_not_passed_to_a_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            weird = root / "name; touch injected.txt"
+            weird.write_text("plain\n", encoding="utf-8")
+            errors = validate_repo.scan_hygiene(root)
+            self.assertEqual(errors, [])
+            self.assertFalse((root / "injected.txt").exists())
+
+    def test_tracked_symlink_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outer = Path(tmp)
+            secret = outer / "secret.txt"
+            secret.write_text("token=" + "'abcdefghij'\n", encoding="utf-8")
+            root = outer / "repo"
+            root.mkdir()
+            (root / "ok.txt").write_text("plain\n", encoding="utf-8")
+            (root / "leak.txt").symlink_to(secret)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
+            errors = validate_repo.scan_hygiene(root)
+            self.assertTrue(any("symlink" in error for error in errors))
+            self.assertFalse(any("credential assignment" in error for error in errors))
+
+
+class ReadmeTests(unittest.TestCase):
+    def test_stale_cursor_grok_row_fails(self) -> None:
+        text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        stale = text.replace(
+            "| Codex, Cursor, Gemini CLI, GitHub Copilot, Grok Build, OpenCode | `.agents/skills/` | `~/.agents/skills/` |",
+            "| Cursor / Grok Build | `.cursor/skills/` | `~/.cursor/skills/` |",
+        )
+        errors = validate_repo.validate_readme_text(
+            stale,
+            "hesaketvmese-programming-skill",
+            "skills/hesaketvmese-programming-skill/SKILL.md",
+        )
+        self.assertTrue(any("legacy install row" in error for error in errors))
+
+    def test_broken_relative_link_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("[missing](no-such.md)\n", encoding="utf-8")
+            errors = validate_repo.validate_readme_links(root, (root / "README.md").read_text(encoding="utf-8"))
+            self.assertTrue(errors)
+
+
+class RepositoryTests(unittest.TestCase):
+    def test_repository_passes(self) -> None:
+        self.assertEqual(validate_repo.validate_repo(REPO_ROOT), [])
+
+    def test_cli_passes(self) -> None:
+        self.assertEqual(validate_repo.main([str(REPO_ROOT)]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

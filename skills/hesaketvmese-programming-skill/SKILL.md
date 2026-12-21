@@ -1,6 +1,7 @@
 ---
 name: hesaketvmese-programming-skill
 description: Code like Mark is watching through adversarial test-driven development, mutation-aware implementation, and independently verifiable evidence. Use before writing or modifying software, fixing bugs, adding features, refactoring, reviewing patches, or preparing a commit or handoff. Design isolated tests that expose real defects, prove red before green, minimize unnecessary branches, challenge the patch, and preserve the independent gate.
+license: Apache-2.0
 ---
 
 # Hesaketvmesē Programming Skill
