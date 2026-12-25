@@ -17,6 +17,7 @@ Use the project's instructions and tools. Spend effort proportional to actual ri
 - Inspect relevant instructions, code, tests, interfaces, and working-tree state. Preserve unrelated work.
 - For a review-only request, assess the supplied change and report findings. Leave the patch untouched. Respect limits on execution and distinguish proposed tests from checks you actually ran.
 - Identify observable expected behavior, forbidden behavior, invariants, acceptance criteria, and authorized file scope.
+- Trace each changed shared contract (mode, enum, status, label, receipt or payload field) across repos from every writer through validators, staging, landing, and downstream consumers. Include retries, rebases, restaging, rejection, and alternate modes. Look for stale literals, duplicate allowlists or parsers, and callers that discard validation results.
 - Derive expected values from the specification, an independent oracle, or an established contract, not the current implementation.
 - Resolve consequential ambiguity; split oversized work rather than silently expanding scope. Establish the baseline when feasible; distinguish pre-existing failures.
 
@@ -26,6 +27,8 @@ Use the project's instructions and tools. Spend effort proportional to actual ri
 
 - Test exact boundaries (N-1, N, N+1 as relevant), zero, empty, absent, malformed, repeated, and maximum-value inputs.
 - Give every meaningful guard an isolated witness: change only the condition being tested; satisfy all other guards so a neighboring check cannot mask a mutation.
+- For a shared contract change, test at least one real handoff. Feed the writer's output to the consumer without mocking or rebuilding the payload. Exercise affected secondary paths. Assert exact fields, types, and the final effect.
+- Where records must agree, make them disagree after the first check while keeping each valid on its own. Prove the final action rejects the mismatch for that reason and leaves protected state unchanged.
 - Test both sides of ternaries, fallbacks, conditionals, and default-value logic. Assert the actual outcome of each.
 - Test key/scope isolation using distinct keys, including each component of compound keys. Detect cross-project contamination, hardcoded components, collisions, stale state, or swapped keys.
 - On rejection or rollback, assert the specific status/exception AND unchanged protected state, including files, records, permissions, and partial writes as relevant.
