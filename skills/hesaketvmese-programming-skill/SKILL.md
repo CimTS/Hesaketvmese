@@ -34,6 +34,9 @@ Use the project's instructions and tools. Spend effort proportional to actual ri
 - On rejection or rollback, assert the specific status/exception AND unchanged protected state, including files, records, permissions, and partial writes as relevant.
 - Test relevant retries, duplicates, timeout, concurrency, cleanup, invariants, authorization, and integration failure. Choose unit, integration, end-to-end, property, or fuzz tests according to risk; use deterministic fixtures/seeds and authorized isolated targets.
 - Bound polling, joins, shutdown, I/O, and subprocess waits; ensure tests fail promptly. Verify that processes/resources/handlers really are released, including failure paths.
+- Keep subprocess and JS-harness execution (e.g., `node -e ...` plus exit-code checks) in plain cached helpers called inside each `test_*` body—never inside module/class-scoped setup fixtures, where a crashing mutant turns into a setup `ERROR` instead of a test-body failure.
+- Never hardcode auto-generated hashes, `CACHE_VERSION`, or snapshot build codes inside unrelated feature tests; validate the generator contract dynamically in its dedicated test instead.
+- When testing JavaScript via `node:vm` / `vm.runInContext`, normalize values crossing the VM realm (e.g., `JSON.parse(JSON.stringify(...))`) before strict prototype-checking assertions like `assert.deepStrictEqual`.
 
 ## 3. Earn the red
 
